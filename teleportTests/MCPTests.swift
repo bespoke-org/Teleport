@@ -199,6 +199,7 @@ final class MCPTests: XCTestCase {
         let fixture = try MCPFixture(extraTarget: true)
         defer { fixture.cleanUp() }
         let model = fixture.model
+        await awaitUIUpdate("The idle provider is ready") { model.canConnect }
         var first = try XCTUnwrap(model.selectedSplitTunnelProfile)
         var second = try XCTUnwrap(model.personalTunnelProfiles.first { $0.id != first.id })
         first.rules = [.init(value: "geosite:test", kind: .geosite, action: .direct),

@@ -31,6 +31,9 @@ actor LeakGuardService {
     private var renewalTask: Task<Void, Never>?
     /// Last confirmed helper state, independent of the user's setting or wanted stage.
     private var isGuardHeld = false
+    /// The helper may install the rules even if its reply is lost.
+    private var needsRelease = false
+    private var helperUpdate: Task<Void, Error>?
     private var holdingContinuations: [UUID: AsyncStream<Bool>.Continuation] = [:]
 
     nonisolated static let subsystem = "leakguard"
@@ -41,18 +44,17 @@ actor LeakGuardService {
         self.log = log
     }
 
-    /// Turning the guard off releases whatever is held now: a user who switches it
-    /// off while a session runs is asking for the machine to stop being filtered,
-    /// not for the change to take effect at some later reconnect.
-    func setEnabled(_ isEnabled: Bool) async {
+    /// Records the preference immediately. holdingUpdates() reports the change
+    /// when the helper confirms it.
+    func setEnabled(_ isEnabled: Bool) {
         guard self.isEnabled != isEnabled else { return }
         self.isEnabled = isEnabled
         if isEnabled {
             // The stage survived being turned off, so turning it back on protects
             // the session already running rather than only the next one.
-            if stage != nil { try? await engage() }
+            if let stage { updateHelper(for: stage) }
         } else {
-            await releaseHeldGuard()
+            updateHelper(for: nil, forceRelease: true)
         }
     }
 
@@ -66,7 +68,7 @@ actor LeakGuardService {
         stage = .standby
         guard isEnabled else { return }
         do {
-            try await engage()
+            try await updateHelper(for: .standby).value
         } catch {
             log.error(Self.subsystem, "could not arm the leak guard: \(LogFormat.error(error))")
         }
@@ -79,7 +81,7 @@ actor LeakGuardService {
         self.protectedHosts = protectedHosts
         stage = .session(tunnelInterface: tunnelInterface)
         guard isEnabled else { return }
-        try await engage()
+        try await updateHelper(for: stage).value
     }
 
     /// Whether the uplink is filtered right now, which is what makes a health probe
@@ -119,9 +121,9 @@ actor LeakGuardService {
     func retainProbeHosts(_ addresses: [String]) async -> Bool {
         guard probeExemptions.canRetain(addresses, protectedHosts: protectedHosts) else { return false }
         guard probeExemptions.retain(addresses) else { return true }
-        guard isEnabled, stage != nil else { return true }
+        guard isEnabled, let stage else { return true }
         do {
-            try await engage()
+            try await updateHelper(for: stage).value
             return true
         } catch {
             _ = probeExemptions.release(addresses)
@@ -136,9 +138,9 @@ actor LeakGuardService {
     }
 
     private func reengageForProbeHosts() async {
-        guard isEnabled, stage != nil else { return }
+        guard isEnabled, let stage else { return }
         do {
-            try await engage()
+            try await updateHelper(for: stage).value
         } catch {
             log.warn(Self.subsystem, "could not open a path for a health check: \(LogFormat.error(error))")
         }
@@ -146,40 +148,42 @@ actor LeakGuardService {
 
     /// The guard is no longer wanted at all: no stage is left to come back to.
     func disarm() async {
-        guard stage != nil || isGuardHeld else { return }
         stage = nil
-        await releaseHeldGuard()
+        _ = await updateHelper(for: nil).result
     }
 
-    private func releaseHeldGuard() async {
-        renewalTask?.cancel()
-        renewalTask = nil
-        do {
-            try await client.releaseLeakGuard()
-            updateHolding(false)
-        } catch {
-            // The helper's lease releases it shortly anyway, which is the whole
-            // reason the lease exists.
-            log.warn(Self.subsystem, "could not release the leak guard: \(LogFormat.error(error))")
+    /// A settings change or teardown can arrive while the helper is replying.
+    /// Apply each ruleset and record its result before sending the next command.
+    @discardableResult
+    private func updateHelper(for stage: LeakGuardRuleset.Stage?, forceRelease: Bool = false) -> Task<Void, Error> {
+        let hosts = probeExemptions.hostsForGuard(protectedHosts: protectedHosts)
+        let previous = helperUpdate
+        let update = Task {
+            _ = await previous?.result
+            if let stage {
+                let tunnel: String?
+                switch stage {
+                case .standby: tunnel = nil
+                case let .session(name): tunnel = name
+                }
+                needsRelease = true
+                try await client.engageLeakGuard(tunnelInterfaceName: tunnel, protectedHosts: hosts, leaseSeconds: Self.leaseSeconds)
+                updateHolding(true)
+                startRenewing()
+            } else if needsRelease || forceRelease {
+                renewalTask?.cancel()
+                renewalTask = nil
+                do {
+                    try await client.releaseLeakGuard()
+                    needsRelease = false
+                    updateHolding(false)
+                } catch {
+                    log.warn(Self.subsystem, "could not release the leak guard: \(LogFormat.error(error))")
+                }
+            }
         }
-    }
-
-    private func engage() async throws {
-        guard let stage else { return }
-        let tunnelInterfaceName: String?
-        switch stage {
-        case .standby:
-            tunnelInterfaceName = nil
-        case let .session(tunnelInterface):
-            tunnelInterfaceName = tunnelInterface
-        }
-        try await client.engageLeakGuard(
-            tunnelInterfaceName: tunnelInterfaceName,
-            protectedHosts: probeExemptions.hostsForGuard(protectedHosts: protectedHosts),
-            leaseSeconds: Self.leaseSeconds
-        )
-        updateHolding(true)
-        startRenewing()
+        helperUpdate = update
+        return update
     }
 
     private func startRenewing() {
@@ -194,9 +198,9 @@ actor LeakGuardService {
     }
 
     private func renew() async {
-        guard isEnabled, stage != nil else { return }
+        guard isEnabled, let stage else { return }
         do {
-            try await engage()
+            try await updateHelper(for: stage).value
         } catch {
             log.warn(Self.subsystem, "could not renew the leak guard: \(LogFormat.error(error))")
         }

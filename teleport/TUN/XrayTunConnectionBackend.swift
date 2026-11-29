@@ -152,12 +152,10 @@ final class XrayTunConnectionBackend: ConnectionBackend, @unchecked Sendable {
             // is nothing to route through, and this is the window the guard covers.
             // The tunnel it is about to allow is named now because the interface is
             // chosen here, so the guard never has to be widened afterwards.
-            if request.usesLeakGuard {
-                try await leakGuard.armForSession(
-                    tunnelInterface: session.tunnelInterfaceName,
-                    protectedHosts: session.protectedHosts
-                )
-            }
+            try await leakGuard.armForSession(
+                tunnelInterface: session.tunnelInterfaceName,
+                protectedHosts: session.protectedHosts
+            )
             try await runtimeManager.start(session: session)
             // The helper's `start` response already follows TUN and route readiness;
             // this final check only consults the app's cached PID and is not an
@@ -177,10 +175,12 @@ final class XrayTunConnectionBackend: ConnectionBackend, @unchecked Sendable {
 
     func reconnect(_ request: ConnectionRequest, reportPhase: @escaping @Sendable (ConnectionState) -> Void) async throws {
         let resolvedEndpoints = await resolveEndpointsBeforeStopping(request)
+        await leakGuard.armStandby()
         // Cancellation still tears down the old session before the provider
         // reports idle. start() observes cancellation before any new mutation.
         try await runtimeManager.stop()
         do {
+            try Task.checkCancellation()
             try await start(request, resolvedEndpoints: resolvedEndpoints, reportPhase: reportPhase)
         } catch is CancellationError {
             // The old tunnel is already gone and its proxy snapshot still held, so
