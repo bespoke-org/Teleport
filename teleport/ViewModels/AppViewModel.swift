@@ -69,6 +69,7 @@ final class AppViewModel: ObservableObject {
     @Published private(set) var geodataSettings: GeodataSourceSettings
     @Published private(set) var geodataLastAttemptSources: GeodataSources?
     @Published private(set) var isSplitTunnelGeodataReady = false
+    var geodataWaitLimitForTesting: Duration?
     var updatingGeodataKinds: Set<GeodataKind> { geodataUpdateCoordinator.updatingKinds }
     @Published private(set) var startsAtLogin: Bool
     /// Whether the privileged helper's files are on disk; see
@@ -2888,7 +2889,7 @@ extension AppViewModel {
         GeodataKind.allCases.allSatisfy { kind in
             let expected = kind == .geosite ? sources.geositeURLString : sources.geoipURLString
             switch profileGeodataLibrary.status(for: kind, sources: sources) {
-            case .loading: return false
+            case .loading where requireLatestCache: return false
             case let .ready(date):
                 if requireLatestCache, let date, date != geodataLastUpdatedAt(for: kind) { return false }
             default: break
@@ -2898,11 +2899,22 @@ extension AppViewModel {
         }
     }
 
+    static let geodataWaitLimit: Duration = .seconds(10)
+
     nonisolated private func prepareConnectionGeodata(_ sources: GeodataSources, profileName: String) async throws {
+        let clock = ContinuousClock()
+        let waitLimit = await MainRunLoopWork.run { [weak self] in
+            self?.log.info(Self.subsystem, "preparing geodata for routed connection")
+            return self?.geodataWaitLimitForTesting ?? Self.geodataWaitLimit
+        }
+        let waitDeadline = clock.now + waitLimit
         while await MainRunLoopWork.run({ [weak self] in
             guard let self else { return false }
             return self.profileGeodataLibrary.isLoading(sources: sources) || !self.updatingGeodataKinds.isEmpty
-        }) { try await Task.sleep(for: .milliseconds(20)) }
+        }) {
+            if clock.now >= waitDeadline, await cachedGeodataIsUsable(sources, after: waitLimit) { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
         try Task.checkCancellation()
         let started = await MainRunLoopWork.run { [weak self] in
             guard let self, !self.geodataIsReady(for: sources) else { return false }
@@ -2912,6 +2924,7 @@ extension AppViewModel {
         guard started else { return }
         do {
             while await MainRunLoopWork.run({ [weak self] in self?.updatingGeodataKinds.isEmpty == false }) {
+                if clock.now >= waitDeadline, await cachedGeodataIsUsable(sources, after: waitLimit) { return }
                 try await Task.sleep(for: .milliseconds(20))
             }
             try Task.checkCancellation()
@@ -2926,6 +2939,19 @@ extension AppViewModel {
             return "Geodata for profile ‘\(profileName)’ could not be loaded. Check that profile's source URLs in Settings → Routing, then download its data again.\(errors.isEmpty ? "" : "\n" + errors)"
         }
         if let failure { throw GeodataUpdateError.networkFailure(failure) }
+    }
+
+    /// A connect that waited out `geodataWaitLimit` falls back to the cached
+    /// pair instead of queueing behind a stalled refresh. Only freshness is
+    /// given up: with nothing cached the wait continues, because a routed
+    /// session cannot start without the files.
+    nonisolated private func cachedGeodataIsUsable(_ sources: GeodataSources, after waitLimit: Duration) async -> Bool {
+        await MainRunLoopWork.run { [weak self] in
+            guard let self, self.geodataUpdateCoordinator.pendingUpdatesMatch(sources),
+                  self.geodataIsReady(for: sources, requireLatestCache: false) else { return false }
+            self.log.warn(Self.subsystem, "geodata work still running after \(waitLimit); connecting on the cached files")
+            return true
+        }
     }
 
     fileprivate static let relativeFormatter: RelativeDateTimeFormatter = {
