@@ -115,6 +115,30 @@ final class MenuBarControllerTests: XCTestCase {
         XCTAssertEqual(selected.last!, .general)
     }
 
+    func testSleepAndWakeCloseTheMenuAndItsNestedPopover() async throws {
+        _ = NSApplication.shared
+        let controller = MenuBarController(autosaveName: nil, onShowSettings: { _ in })
+        defer { controller.stop() }
+        controller.popover.contentViewController = NSHostingController(rootView: Text("Menu").padding())
+        let nested = NSPopover()
+        nested.animates = false
+        nested.contentViewController = NSHostingController(rootView: GlassSelectionList(
+            options: [.init(id: "portal", title: "Portal")], selectedID: "portal", onSelect: { _ in }, onDismiss: {}
+        ))
+        defer { nested.close() }
+        let button = try XCTUnwrap(controller.statusItem.button)
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification] {
+            try await openPopover(controller)
+            let anchor = try XCTUnwrap(controller.popover.contentViewController?.view)
+            nested.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+            await awaitUIUpdate("Nested popover opens inside the menu") { controller.popover.isShown && nested.isShown }
+            NSWorkspace.shared.notificationCenter.post(name: name, object: nil)
+            await awaitUIUpdate("\(name.rawValue) closes the popover") {
+                !controller.popover.isShown && !nested.isShown && !button.isHighlighted
+            }
+        }
+    }
+
     func testSecondaryClicksShowContextMenuWithoutOpeningPopover() async throws {
         _ = NSApplication.shared
         let controller = MenuBarController(autosaveName: nil, onShowSettings: { _ in })
