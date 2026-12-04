@@ -11,6 +11,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private var stateSubscription: AnyCancellable?
     private let onShowSettings: (SettingsSection?) -> Void
     private var isStopped = false
+    private var sleepWakeObservers: [NSObjectProtocol] = []
 
     init(autosaveName: String? = "TeleportMenuBarItem", onShowSettings: @escaping (SettingsSection?) -> Void,
          onQuit: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }) {
@@ -28,6 +29,16 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         popover.behavior = .transient
         popover.animates = false
         popover.delegate = self
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification] {
+            sleepWakeObservers.append(workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.isStopped else { return }
+                    // The portal picker can have its own popover open inside this one.
+                    self.popover.close()
+                }
+            })
+        }
         contextMenu.start { [weak self] section in self?.showSettings(section) }
     }
 
@@ -84,6 +95,9 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         animator.stop()
         contextMenu.stop()
         popover.performClose(nil)
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        for token in sleepWakeObservers { workspaceCenter.removeObserver(token) }
+        sleepWakeObservers.removeAll()
         NSStatusBar.system.removeStatusItem(statusItem)
     }
 }
