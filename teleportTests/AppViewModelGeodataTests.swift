@@ -74,6 +74,38 @@ final class AppViewModelGeodataTests: XCTestCase {
         await waitUntil { model.updatingGeodataKinds.isEmpty && fixture.provider.connectCount == 2 && !model.isOperationPending }
     }
 
+    func testConnectRunsOnCachedGeodataWhenARefreshStalls() async throws {
+        let fixture = try await makeFixture()
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+        model.geodataWaitLimitForTesting = .milliseconds(300)
+        model.applyGeodataSources(geositeURLString: "https://old.example/geosite.dat",
+                                  geoipURLString: "https://old.example/geoip.dat", forceDownload: true)
+        await waitUntil { await fixture.service.gate.count == 2 }
+        model.disconnect()
+        await waitUntil { !model.isOperationPending }
+        model.connect()
+        // The connect does not queue behind the stalled refresh: once the wait
+        // limit has passed it runs on the cached pair.
+        await waitUntil { fixture.provider.connectCount == 1 }
+        await fixture.service.gate.succeed(.geosite, changed: false)
+        await fixture.service.gate.succeed(.geoip, changed: false)
+        await waitUntil { model.updatingGeodataKinds.isEmpty }
+    }
+
+    func testConnectUsesInstalledGeodataDuringSharedProfilePreload() async throws {
+        let fixture = try Fixture(sharedProfile: true, initiallyConnected: false)
+        defer { fixture.cleanUp() }
+        fixture.model.geodataWaitLimitForTesting = .milliseconds(20)
+        await waitUntil { await fixture.service.gate.count == 2 }
+        await waitUntil { fixture.model.canConnect }
+        fixture.model.connect()
+        await waitUntil { fixture.provider.connectCount == 1 }
+        await fixture.service.gate.succeed(.geosite)
+        await fixture.service.gate.succeed(.geoip)
+        await waitUntil { fixture.model.updatingSelectedProfileGeodataKinds.isEmpty }
+    }
+
     func testPartialFailurePreservesFailedSourceAndPreventsConnectingWithIncompleteProfile() async throws {
         let fixture = try await makeFixture()
         defer { fixture.cleanUp() }

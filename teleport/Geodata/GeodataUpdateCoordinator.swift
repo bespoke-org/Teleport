@@ -55,6 +55,13 @@ final class GeodataUpdateCoordinator {
     var batchDidComplete: ((Batch) -> Void)?
     var updatingKinds: Set<GeodataKind> { Set(jobs.keys) }
 
+    func pendingUpdatesMatch(_ sources: GeodataSources) -> Bool {
+        jobs.allSatisfy { kind, job in
+            let expected = kind == .geosite ? sources.geositeURLString : sources.geoipURLString
+            return job.request.source?.absoluteString == expected
+        }
+    }
+
     init(service: any GeodataUpdateServicing = GeodataUpdateService()) {
         self.service = service
     }
