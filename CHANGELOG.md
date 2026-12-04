@@ -3,9 +3,76 @@
 Format is based on [_Keep a changelog_](https://keepachangelog.com) and uses
 [_Semantic versioning_](https://semver.org).
 
-## [Unreleased]
-### Changed
-- Bundled Xray runtime updated to 26.11.9
+## [0.6.0-rc.4] - 2026-11-28
+### Features
+- New app icon with selectable color palettes
+- Add settings search and polish sidebar navigation (#57)
+- Import subscription routing headers
+- Redesign menu bar controls and quiet background refreshes
+- Move menu connection control into header (#62)
+- Add subscription-scoped Tunnel profiles and actionable helper errors
+- Support balanced subscription profiles and live refresh
+- Improve portal controls, subscription metadata, and connection recovery (#73)
+- Refine Routing settings and anchored selection controls
+- Refine Routing settings and anchored selection controls (#70)
+- Expose routing and subscriptions through local MCP
+- Add MCP batch routing checks and geodata workflows
+- Support native Shadowsocks connections and subscriptions
+
+### Bug fixes
+- Prevent settings tests from hanging in CI
+- Honor peer DNS in WireGuard outbounds
+- Recreate Unreleased when bumping Xray
+- Keep geodata failure summaries on one log line
+- Prevent cross-line geodata diagnostic leaks (#64)
+- Keep connection work responsive during menu tracking
+- Reconcile owned recovery state when startup is already cancelled
+- Keep connection work responsive during menu tracking (#67)
+- Isolate profile geodata and retain bundled categories
+- Isolate profile geodata and retain bundled categories (#68)
+- Retain routed portal identity across subscription refreshes
+- Retain routed portal identity across subscription refreshes (#69)
+- Preserve deferred routing on unrelated profile edits
+- Isolate DNS resolver groups by outbound identity
+- Use blocking I/O for accepted MCP sockets
+- Restore settings UI behavior and separate routing profile assignments (#80)
+- Stabilize menu bar tint checks and MCP socket reads
+- Highlight the status button when its popover opens
+- Isolate Xray output capture and rotate logs during each run
+- Coordinate raw log generations across overlapping probes
+- Preserve WireGuard probe evidence and prune expired Xray logs first
+- Cap retained Xray logs at seven archives
+- Serialize TUN session replacement and cleanup (#87)
+
+### Documentation
+- Add before and after menu bar screenshots
+- Remove stale architecture notes and unused screenshots
+
+### Performance
+- Animate the menu bar icon with Core Animation
+
+### Testing
+- Avoid IconServices lookup in removal alerts (#63)
+- Await subscription routing live apply instead of sleeping
+- Synchronize connection and routing checks with delivered state
+- Await AppKit state changes without animation delays
+- Gate committed reconnect scenarios before superseding them
+- Synchronize lifecycle and UI waits with observed state (#72)
+- Distinguish cached geodata from active runtime files
+- Check stale runtime files independently of profile cache status
+- Observe settings popover state instead of sleeping
+- Wait for updated error text before dismissing details
+- Traverse popover content for accessibility readiness
+- Inspect hosted error content through popover decoration views
+- Stabilize selection popover checks on macOS Intel (#75)
+- Open General settings before measuring mode switch layout
+- Exercise synthetic Xray restarts and runtime disk failure
+- Cover truncated UTF-8 and log initialization failures
+- Wait for search and removal UI state
+
+### Build
+- Update Xray to v26.10.31
+- Update Xray to v26.11.9
 
 ## [0.6.0-rc.3] - 2026-11-08
 ### Features
