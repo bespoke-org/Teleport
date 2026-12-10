@@ -480,7 +480,7 @@ final class SettingsToolbarLayoutTests: XCTestCase {
                 subscriptionClient: SubscriptionClient(loadResponse: { _ in throw URLError(.cancelled) }),
                 healthProbeService: ConnectionHealthProbeService(),
                 systemProxyService: SystemProxyService(fileManager: files, log: log),
-                currentUplink: { nil }, log: log)
+                currentNetwork: { .init(uplink: nil, portal: .clear) }, log: log)
             window = NSWindow(contentViewController: NSHostingController(rootView: Content(model: model, navigation: navigation)))
             window.isReleasedWhenClosed = false
             window.styleMask.insert(.resizable)

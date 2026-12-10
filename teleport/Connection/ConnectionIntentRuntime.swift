@@ -8,7 +8,7 @@ actor ConnectionIntentRuntime {
     }
 
     nonisolated enum Activity: Sendable, Equatable {
-        case idle, restoringProxy, disconnecting, waitingForNetwork
+        case idle, restoringProxy, disconnecting, waitingForNetwork, checkingWiFi, waitingForWiFiLogin
         case connecting(ConnectionRequest)
     }
 
@@ -30,11 +30,6 @@ actor ConnectionIntentRuntime {
         var adoptionRequest: ConnectionRequest?
     }
 
-    nonisolated private struct Network: Sendable, Equatable {
-        let uplink: SystemUplinkInventory.Uplink?
-        var isReady: Bool { uplink?.routerAddress != nil }
-    }
-
     nonisolated private struct Input: Sendable {
         var provider: Provider
         var desired: Desired = .preserve
@@ -43,8 +38,8 @@ actor ConnectionIntentRuntime {
         // Equal connect clicks still advance intentRevision to request a retry.
         var desireGeneration: UInt64 = 0
         var connectTask: Task<Void, Error>?
-        var network: Network?
-        var settledNetwork: Network?
+        var network: SystemUplinkInventory.Observation?
+        var settledNetwork: SystemUplinkInventory.Observation?
         var networkRevision: UInt64 = 0
         var settledNetworkRevision: UInt64 = 0
         var sleepGeneration: UInt64 = 0
@@ -203,9 +198,8 @@ actor ConnectionIntentRuntime {
         updateIntent(.preserve, replacing: Provider(value: provider, mode: mode, adoptionRequest: request))
     }
 
-    nonisolated func networkChanged(_ uplink: SystemUplinkInventory.Uplink?, settled: Bool) {
+    nonisolated func networkChanged(_ network: SystemUplinkInventory.Observation, settled: Bool) {
         inputs.update {
-            let network = Network(uplink: uplink)
             if $0.network != network { $0.networkRevision += 1 }
             $0.network = network
             if settled {
@@ -342,25 +336,30 @@ actor ConnectionIntentRuntime {
                 settle(input)
                 return snapshot.revision
             case let .connected(request):
+                let portal = input.network?.portal ?? .clear
+                // A brief evaluation need not disturb a working session, but a
+                // confirmed sign-in should immediately yield to the native sheet.
+                let pauseForPortal = portal == .needsLogin || (portal == .checking
+                    && input.settledNetworkRevision == input.networkRevision)
                 if state.isConnected, case var .active(current) = session {
                     let routeChanged = provider.mode == .tun
                         && input.settledNetworkRevision > current.networkRevision
                         && input.settledNetwork.map {
-                            !$0.isReady || UplinkChangeDecision.decide(
+                            $0.uplink?.routerAddress == nil || UplinkChangeDecision.decide(
                                 sessionUplink: current.uplink, currentUplink: $0.uplink
                             ) != .keepRunning
                         } == true
                     let woke = provider.mode == .tun && current.wakeGeneration != input.wakeGeneration
                         && (current.startedAsleep || current.sleepGeneration < input.sleepGeneration
                             || input.sleepGeneration == 0)
-                    if current.request == request, !routeChanged, !woke {
+                    if current.request == request, !routeChanged, !woke, !pauseForPortal {
                         current.acceptedIntent = input.intentRevision
                         current.wakeGeneration = input.wakeGeneration
                         session = .active(current)
                         settle(input)
                         return snapshot.revision
                     }
-                    if routeChanged || woke { recoveryGeneration = input.desireGeneration }
+                    if routeChanged || woke || pauseForPortal { recoveryGeneration = input.desireGeneration }
                 }
                 if case let .failed(error) = state, case let .active(previous) = session {
                     session = .cleanupRequired
@@ -383,21 +382,26 @@ actor ConnectionIntentRuntime {
                 }
                 // A portal switch uses the provider's reconnect so TUN can resolve
                 // the new endpoints while the old tunnel still serves DNS.
-                let waitingForUplink = provider.mode == .tun && input.network?.isReady == false
-                if requiresCleanup || (state.isConnected && (recoveryGeneration != nil || waitingForUplink)) {
+                let waitingForUplink = provider.mode == .tun && input.network != nil && input.network?.uplink?.routerAddress == nil
+                if requiresCleanup || (state.isConnected && (recoveryGeneration != nil || waitingForUplink || pauseForPortal)) {
                     if await disconnect(input, keepingGuard: provider.mode == .tun) { continue }
                     settle(input)
                     return snapshot.revision
                 }
-                if waitingForUplink {
+                if waitingForUplink || portal != .clear {
                     recoveryGeneration = input.desireGeneration
-                    if case .standby = session {
-                        settle(input, waiting: true)
-                        return snapshot.revision
+                    if provider.mode == .tun, !isInStandby {
+                        await guardService?.armStandby()
+                        session = .standby
+                        continue
                     }
-                    await guardService?.armStandby()
-                    session = .standby
-                    continue
+                    let activity: Activity = switch portal {
+                    case .clear: .waitingForNetwork
+                    case .checking: .checkingWiFi
+                    case .needsLogin: .waitingForWiFiLogin
+                    }
+                    settle(input, activity: activity)
+                    return snapshot.revision
                 }
                 begin(.connecting(request))
                 let started = applied(request, input: input)
@@ -427,6 +431,11 @@ actor ConnectionIntentRuntime {
             }
         }
         return inputs.snapshot().revision
+    }
+
+    private var isInStandby: Bool {
+        if case .standby = session { return true }
+        return false
     }
 
     private var requiresCleanup: Bool {
@@ -490,8 +499,8 @@ actor ConnectionIntentRuntime {
         publish()
     }
 
-    private func settle(_ input: Input, waiting: Bool = false) {
-        presentation.activity = waiting ? .waitingForNetwork : .idle
+    private func settle(_ input: Input, activity: Activity = .idle) {
+        presentation.activity = activity
         presentation.isSettled = true
         presentation.failure = failure?.error
         publish()

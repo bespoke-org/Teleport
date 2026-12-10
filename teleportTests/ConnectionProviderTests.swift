@@ -76,6 +76,26 @@ final class ConnectionProviderTests: XCTestCase {
     }
 
     @MainActor
+    func testWiFiLoginHoldKeepsGuardUntilExplicitDisconnect() async throws {
+        let root = try makeIsolatedRoot("wifi-login-guard")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let backend = RecordingConnectionBackend()
+        let transport = GuardTransport()
+        let guardService = LeakGuardService(client: PrivilegedHelperClient(transport: transport))
+        let (model, store) = try makeLaunchFixture(root: root, mode: .tun, enabled: false, backend: backend,
+            currentNetwork: { .init(uplink: nil, portal: .needsLogin) }, leakGuard: guardService, guardEnabled: true)
+        defer { store.deleteStoredDataForTesting() }
+        await waitUntil("ready") { await MainActor.run { model.canConnect } }
+        model.connect()
+        await waitUntil("waiting for Wi-Fi login") { await MainActor.run { model.isWaitingForPortal && model.canAllowDirectTraffic } }
+        XCTAssertEqual(transport.engagedInterfaces, [nil])
+        XCTAssertFalse(transport.commands.contains(.releaseLeakGuard))
+        model.allowDirectTraffic()
+        await waitUntil("released") { transport.released.isSet }
+        XCTAssertTrue(backend.recordedCalls().isEmpty)
+    }
+
+    @MainActor
     func testUplinkReturningDuringTeardownReconnectsWithCurrentGuardSetting() async throws {
         let root = try makeIsolatedRoot("uplink-during-stop")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -87,7 +107,7 @@ final class ConnectionProviderTests: XCTestCase {
         let (model, store) = try makeLaunchFixture(
             root: root, mode: .tun, enabled: false, backend: backend,
             systemObserverFactory: InjectedObservers(wake: FakeWakeObserver(), path: path),
-            currentUplink: { uplink.value }, leakGuard: guardService, guardEnabled: false,
+            currentNetwork: { .init(uplink: uplink.value, portal: .clear) }, leakGuard: guardService, guardEnabled: false,
             verifyConnection: { _ in
                 try await guardService.armForSession(tunnelInterface: "utun10", protectedHosts: ["192.0.2.10"])
             }
@@ -673,7 +693,9 @@ final class ConnectionProviderTests: XCTestCase {
         root: URL, mode: ConnectionMode, enabled: Bool,
         backend: RecordingConnectionBackend, hasConnections: Bool = true,
         systemObserverFactory: any SystemObserverFactoring = SystemObserverFactory(),
-        currentUplink: @escaping @Sendable () -> SystemUplinkInventory.Uplink? = { .init(interfaceName: "en0", routerAddress: "192.0.2.1") },
+        currentNetwork: @escaping @Sendable () -> SystemUplinkInventory.Observation = {
+            .init(uplink: .init(interfaceName: "en0", routerAddress: "192.0.2.1"), portal: .clear)
+        },
         leakGuard: LeakGuardService? = nil, guardEnabled: Bool? = nil, supervisionInterval: TimeInterval = 60,
         verifyConnection: (@Sendable (ConnectionRequest) async throws -> Void)? = nil
     ) throws -> (AppViewModel, ConfigurationStore) {
@@ -701,7 +723,7 @@ final class ConnectionProviderTests: XCTestCase {
             connectionProviderFactory: ConnectionProviderFactory(systemProxyProvider: { provider }, tunProvider: { provider }),
             leakGuard: leakGuard ?? LeakGuardService(isEnabled: false, log: log),
             subscriptionClient: SubscriptionClient(), healthProbeService: ConnectionHealthProbeService(),
-            systemProxyService: SystemProxyService(fileManager: fileManager, log: log), systemObserverFactory: systemObserverFactory, currentUplink: currentUplink, log: log
+            systemProxyService: SystemProxyService(fileManager: fileManager, log: log), systemObserverFactory: systemObserverFactory, currentNetwork: currentNetwork, log: log
         )
         return (model, store)
     }

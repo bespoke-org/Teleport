@@ -163,6 +163,34 @@ final class ConnectionIntentRuntimeTests: XCTestCase {
         try await f.runtime.waitForDisconnect(revision: f.disconnect())
     }
 
+    func testPortalPausesBothModesAndResumesAfterLoginOnTheSameRoute() async throws {
+        for mode: ConnectionMode in [.systemProxy, .tun] {
+            let f = try await IntentFixture(mode: mode)
+            f.connect()
+            await waitUntil { f.runtime.snapshot.appliedRequest == f.request }
+            f.runtime.networkChanged(.init(uplink: IntentFixture.wifi, portal: .needsLogin), settled: false)
+            await waitUntil { f.runtime.snapshot.activity == .waitingForWiFiLogin }
+            XCTAssertEqual(f.backend.calls, ["start", "stop"])
+            f.runtime.networkChanged(IntentFixture.wifi, settled: false)
+            await waitUntil { f.runtime.snapshot.isSettled && f.runtime.snapshot.appliedRequest == f.request }
+            XCTAssertEqual(f.backend.calls, ["start", "stop", "start"])
+            try await f.runtime.close()
+        }
+    }
+
+    func testConnectWaitsDuringEvaluationAndDisconnectCancelsPortalResume() async throws {
+        let f = try await IntentFixture(mode: .systemProxy)
+        f.runtime.networkChanged(.init(uplink: nil, portal: .checking), settled: false)
+        f.connect()
+        await waitUntil { f.runtime.snapshot.activity == .checkingWiFi }
+        f.runtime.networkChanged(.init(uplink: nil, portal: .needsLogin), settled: true)
+        await waitUntil { f.runtime.snapshot.activity == .waitingForWiFiLogin }
+        try await f.runtime.waitForDisconnect(revision: f.disconnect())
+        f.runtime.networkChanged(IntentFixture.wifi, settled: true)
+        try await f.runtime.close()
+        XCTAssertEqual(f.backend.calls, [])
+    }
+
     func testTransientRecoveryFailureRetriesOnTheClock() async throws {
         let clock = IntentClock()
         let f = try await IntentFixture(clock: clock)
@@ -484,5 +512,11 @@ nonisolated private final class RecordingProxyRestore: DeferredProxyRestoring, @
     func restoreDeferredProxyStateIfNeeded() throws {
         lock.withLock { count += 1 }
         if blocked { gate.wait() }
+    }
+}
+
+private extension ConnectionIntentRuntime {
+    nonisolated func networkChanged(_ uplink: SystemUplinkInventory.Uplink?, settled: Bool) {
+        networkChanged(.init(uplink: uplink, portal: .clear), settled: settled)
     }
 }

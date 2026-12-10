@@ -5,33 +5,33 @@ import Foundation
 actor SessionLifecycleCoordinator {
     private let runtime: ConnectionIntentRuntime
     private let systemObserverFactory: any SystemObserverFactoring
-    private let currentUplink: @Sendable () -> SystemUplinkInventory.Uplink?
+    private let currentNetwork: @Sendable () -> SystemUplinkInventory.Observation
     private var networkPathObserver: (any NetworkPathObserving)?
     private var systemWakeObserver: (any SystemWakeObserving)?
 
     init(systemObserverFactory: any SystemObserverFactoring,
-         uplinkProvider: @escaping @Sendable () -> SystemUplinkInventory.Uplink?,
+         networkProvider: @escaping @Sendable () -> SystemUplinkInventory.Observation,
          runtime: ConnectionIntentRuntime) {
         self.systemObserverFactory = systemObserverFactory
-        self.currentUplink = uplinkProvider
+        self.currentNetwork = networkProvider
         self.runtime = runtime
     }
 
     func start() {
         guard networkPathObserver == nil, systemWakeObserver == nil else { return }
         let runtime = self.runtime
-        let currentUplink = self.currentUplink
-        runtime.networkChanged(currentUplink(), settled: true)
+        let currentNetwork = self.currentNetwork
+        runtime.networkChanged(currentNetwork(), settled: true)
         let path = systemObserverFactory.makePathObserver(
-            onChange: { runtime.networkChanged(currentUplink(), settled: false) },
-            onSettledChange: { runtime.networkChanged(currentUplink(), settled: true) }
+            onChange: { runtime.networkChanged(currentNetwork(), settled: false) },
+            onSettledChange: { runtime.networkChanged(currentNetwork(), settled: true) }
         )
         networkPathObserver = path
         path.start()
         let wake = systemObserverFactory.makeWakeObserver(
             onSleep: { runtime.slept() },
             onWake: {
-                runtime.networkChanged(currentUplink(), settled: true)
+                runtime.networkChanged(currentNetwork(), settled: true)
                 runtime.woke()
             }
         )

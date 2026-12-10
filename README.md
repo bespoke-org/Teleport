@@ -109,6 +109,12 @@ DNS is answered by Xray inside the tunnel; the helper publishes a resolver entry
 
 If another VPN owns the default `utun` route, Teleport refuses to start TUN mode. Disconnect it first, or use System Proxy mode.
 
+#### Wi-Fi sign-in (both modes)
+
+When macOS reports that it is checking a captive network or waiting for login, Teleport waits before connecting. It pauses an existing session for sign-in and restores the previous routing/proxy settings. Without the leak guard, **all apps can use the network directly** during that pause. Once macOS clears the sign-in state, Teleport resumes unless you chose Disconnect. Teleport does not open the login page or send its own connectivity probes.
+
+With the guard enabled, choose **Disconnect for Wi-Fi Login** if sign-in is blocked. This releases the guard for all apps until you reconnect explicitly. See [macOS network signals and leak protection](docs/macos-network-protection.md).
+
 #### Leak guard (optional, off by default)
 
 Settings > General > Leak guard. When on, a pf ruleset (anchor `com.apple/dev.x.teleport`) drops any outbound traffic that would bypass the tunnel.
