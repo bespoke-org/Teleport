@@ -56,7 +56,6 @@ struct GlassSelectionList: View {
     @State private var hoveredID: String?
     @State private var highlightedID: String?
     @State private var path: [GlassSelectionOption] = []
-    @FocusState private var hasKeyboardFocus: Bool
 
     private var height: CGFloat {
         func measuredHeight(_ options: [GlassSelectionOption]) -> CGFloat {
@@ -111,39 +110,34 @@ struct GlassSelectionList: View {
                 }
                 .scrollIndicators(.hidden)
                 .frame(width: 320, height: height + 16)
-                .focusable()
-                .focusEffectDisabled()
-                .focused($hasKeyboardFocus)
+                .background(PickerKeyboardTarget(handle: handleKey, dismiss: onDismiss))
                 .onAppear {
-                    hasKeyboardFocus = true
                     highlightSelection()
                     if let highlightedID { proxy.scrollTo(highlightedID) }
                 }
                 .onChange(of: highlightedID) { _, id in
                     if let id { proxy.scrollTo(id) }
                 }
-                .onMoveCommand { direction in
-                    if direction == .left { goBack(); return }
-                    if direction == .right {
-                        if let option = activeOptions.first(where: { $0.id == highlightedID && $0.children != nil }) { activate(option) }
-                        return
-                    }
-                    guard direction == .up || direction == .down else { return }
-                    let enabled = activeOptions.filter(\.isEnabled)
-                    guard !enabled.isEmpty else { return }
-                    let current = enabled.firstIndex { $0.id == highlightedID } ?? 0
-                    let step = direction == .up ? -1 : 1
-                    highlightedID = enabled[(current + step + enabled.count) % enabled.count].id
-                }
-                .onKeyPress(.return) {
-                    guard let option = activeOptions.first(where: { $0.id == highlightedID && $0.isEnabled }) else { return .ignored }
-                    activate(option)
-                    return .handled
-                }
-                .onExitCommand(perform: onDismiss)
             }
         }
         .frame(width: 320)
+    }
+
+    private func handleKey(_ key: NSEvent.SpecialKey) -> Bool {
+        switch key {
+        case .leftArrow: goBack()
+        case .rightArrow:
+            if let group = activeOptions.first(where: { $0.id == highlightedID && $0.children != nil }) { activate(group) }
+        case .upArrow, .downArrow:
+            let enabled = activeOptions.filter(\.isEnabled)
+            guard !enabled.isEmpty else { return true }
+            let index = enabled.firstIndex { $0.id == highlightedID } ?? 0
+            highlightedID = enabled[(index + (key == .upArrow ? -1 : 1) + enabled.count) % enabled.count].id
+        case .carriageReturn, .enter:
+            if let option = activeOptions.first(where: { $0.id == highlightedID }) { activate(option) }
+        default: return false
+        }
+        return true
     }
 
     private func highlightSelection() {
@@ -203,5 +197,46 @@ struct GlassSelectionList: View {
         .focusable(false)
         .onHover { hoveredID = $0 ? option.id : nil }
         .accessibilityAddTraits(option.containsSelection(selectedID) ? .isSelected : [])
+    }
+}
+
+/// A transient picker must not leave a SwiftUI KeyViewProxy in the window's
+/// responder chain when the list disappears. Keep keyboard ownership on a
+/// concrete view whose attachment and detachment AppKit can track instead.
+struct PickerKeyboardTarget: NSViewRepresentable {
+    let handle: (NSEvent.SpecialKey) -> Bool
+    let dismiss: () -> Void
+
+    func makeNSView(context: Context) -> Target { Target() }
+    func updateNSView(_ view: Target, context: Context) {
+        view.handle = handle
+        view.dismiss = dismiss
+    }
+
+    final class Target: NSView {
+        var handle: ((NSEvent.SpecialKey) -> Bool)?
+        var dismiss: (() -> Void)?
+        override var acceptsFirstResponder: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.makeFirstResponder(self)
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow !== window, let window, window.firstResponder === self {
+                window.makeFirstResponder(nil)
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func keyDown(with event: NSEvent) {
+            if event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+                if event.keyCode == 53 { dismiss?(); return } // Escape
+                if let key = event.specialKey, handle?(key) == true { return }
+            }
+            super.keyDown(with: event)
+        }
     }
 }

@@ -139,6 +139,43 @@ final class SettingsSelectionTests: XCTestCase {
         XCTAssertEqual(selected, "last", "Escape dismisses without changing selection")
     }
 
+    func testModifierEventsAfterClosingAndReopeningPicker() async throws {
+        _ = NSApplication.shared
+        var opens = 0
+        let host = NSHostingController(rootView:
+            GlassSelectionPicker(options: [], selectedID: nil, onSelect: { _ in XCTFail("Unexpected selection") }, onOpen: {
+                opens += 1
+                return [.init(id: "portal", title: "Portal")]
+            }) { Text("Open picker") }
+                .keyboardShortcut("p", modifiers: .command)
+                .frame(width: 240, height: 100)
+        )
+        let window = NSWindow(contentViewController: host)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.makeKeyAndOrderFront(nil)
+        let existing = Set(NSApp.windows.map(\.windowNumber))
+        for expected in 1...3 {
+            try await openPicker(in: window, expectedOpens: expected, opens: { opens })
+            let pickerWindow = { NSApp.windows.first { !existing.contains($0.windowNumber) && $0.isVisible } }
+            await awaitUIUpdate("Picker opens") { pickerWindow() != nil }
+            let picker = try XCTUnwrap(pickerWindow())
+            await awaitUIUpdate("A window-owned view receives picker keys") {
+                picker.firstResponder is PickerKeyboardTarget.Target
+            }
+            try shiftChanged(in: picker, flags: .shift)
+            try key("\u{1b}", code: 53, in: picker)
+            await awaitUIUpdate("Picker closes") { !picker.isVisible }
+            try shiftChanged(in: window, flags: [])
+        }
+    }
+
+    private func shiftChanged(in window: NSWindow, flags: NSEvent.ModifierFlags) throws {
+        window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero,
+            modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56)))
+    }
+
     func testShortChoicesHaveEqualVisibleSegmentWidthsAndSelectOnClick() async throws {
         _ = NSApplication.shared
         var selected = 0
