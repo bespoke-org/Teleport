@@ -77,9 +77,9 @@ struct LeakGuardRecoveryControl: View {
     var body: some View {
         if viewModel.canAllowDirectTraffic {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Leak guard may still be blocking direct traffic.")
+                Text(viewModel.isWaitingForPortal ? "Disconnecting allows all apps to use Wi-Fi directly until you reconnect." : "Leak guard may still be blocking direct traffic.")
                     .font(.caption)
-                Button("Allow direct traffic", action: viewModel.allowDirectTraffic)
+                Button(viewModel.isWaitingForPortal ? "Disconnect for Wi-Fi Login" : "Allow direct traffic", action: viewModel.allowDirectTraffic)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)

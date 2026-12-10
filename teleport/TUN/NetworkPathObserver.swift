@@ -52,7 +52,7 @@ nonisolated final class NetworkPathObserver: NetworkPathObserving, @unchecked Se
         queue.async { [weak self] in
             guard let self, !self.isRunning else { return }
             self.isRunning = true
-            self.observePrimaryRoute()
+            self.observeNetworkState()
             self.monitor.pathUpdateHandler = { [weak self] _ in
                 self?.scheduleCallback()
             }
@@ -76,10 +76,9 @@ nonisolated final class NetworkPathObserver: NetworkPathObserving, @unchecked Se
         if let dynamicStore { SCDynamicStoreSetDispatchQueue(dynamicStore, nil) }
     }
 
-    /// Observe the same store key the uplink lookup reads. A path notification
-    /// can precede this key's update; waiting only for NWPathMonitor then misses
-    /// a gateway that returns after its final notification.
-    private func observePrimaryRoute() {
+    /// Login completion need not change NWPath or the gateway. Subscribe to
+    /// the records the network observation reads, including their removal.
+    private func observeNetworkState() {
         let box = StoreObserver(self)
         var context = SCDynamicStoreContext(
             version: 0,
@@ -96,7 +95,8 @@ nonisolated final class NetworkPathObserver: NetworkPathObserving, @unchecked Se
             guard let context else { return }
             Unmanaged<StoreObserver>.fromOpaque(context).takeUnretainedValue().observer?.scheduleCallback()
         }, &context) else { return }
-        guard SCDynamicStoreSetNotificationKeys(store, ["State:/Network/Global/IPv4"] as CFArray, nil),
+        guard SCDynamicStoreSetNotificationKeys(store, [SystemUplinkInventory.primaryKey] as CFArray,
+                                              [SystemUplinkInventory.captivePattern] as CFArray),
               SCDynamicStoreSetDispatchQueue(store, queue) else { return }
         dynamicStore = store
     }

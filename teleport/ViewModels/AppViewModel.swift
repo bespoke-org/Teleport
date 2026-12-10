@@ -105,7 +105,16 @@ final class AppViewModel: ObservableObject {
     /// lifecycle transitions independently of presentation.
     private let sessionLifecycle: SessionLifecycleCoordinator
     private let connectionIntent: ConnectionIntentRuntime
-    @Published private(set) var isWaitingForNetwork = false
+    @Published private var networkWait: ConnectionIntentRuntime.Activity?
+    var isWaitingForNetwork: Bool { networkWait != nil }
+    var networkWaitDescription: String? {
+        switch networkWait {
+        case .waitingForNetwork: "Waiting for network"
+        case .checkingWiFi: "Checking Wi-Fi network"
+        case .waitingForWiFiLogin: "Waiting for Wi-Fi login"
+        default: nil
+        }
+    }
     /// Held across teardowns and rebuilds, which is where the leak it guards
     /// against happens. Owned here rather than by a provider for that reason.
     private let leakGuard: LeakGuardService
@@ -187,7 +196,7 @@ final class AppViewModel: ObservableObject {
         systemProxyService: SystemProxyService = SystemProxyService(),
         geodataUpdateCoordinator: GeodataUpdateCoordinator? = nil,
         systemObserverFactory: any SystemObserverFactoring = SystemObserverFactory(),
-        currentUplink: @escaping @Sendable () -> SystemUplinkInventory.Uplink? = { SystemUplinkInventory.current() },
+        currentNetwork: @escaping @Sendable () -> SystemUplinkInventory.Observation = { SystemUplinkInventory.observation() },
         log: TeleportLog = .shared
     ) {
         let geodataService = GeodataUpdateService(fileManager: store.fileManager)
@@ -244,7 +253,7 @@ final class AppViewModel: ObservableObject {
         self.connectionIntent = connectionIntent
         self.sessionLifecycle = SessionLifecycleCoordinator(
             systemObserverFactory: systemObserverFactory,
-            uplinkProvider: currentUplink,
+            networkProvider: currentNetwork,
             runtime: connectionIntent
         )
         proxyEndpoint = snapshot.proxyEndpoint
@@ -389,6 +398,8 @@ final class AppViewModel: ObservableObject {
             && (isOperationPending || isWaitingForNetwork || connectionPresentation.canDisconnect)
     }
 
+    var isWaitingForPortal: Bool { networkWait == .checkingWiFi || networkWait == .waitingForWiFiLogin }
+
     var canAllowDirectTraffic: Bool {
         !isTerminating && !isOperationPending && connectionState == .idle && isLeakGuardHoldingUplink
     }
@@ -469,6 +480,7 @@ final class AppViewModel: ObservableObject {
     }
 
     var statusSummary: String {
+        if let networkWaitDescription { return networkWaitDescription + "…" }
         if isInstallingHelper {
             return "Installing Teleport's helper. Enter your administrator password in the dialog."
         }
@@ -1584,7 +1596,7 @@ final class AppViewModel: ObservableObject {
         isLaunchConnectionPending = false
         guard !isDisconnecting else { return }
         isDisconnecting = true
-        isWaitingForNetwork = false
+        networkWait = nil
         connectingSelection = nil
         isOperationPending = true
         dismissConnectionError()
@@ -1728,7 +1740,10 @@ final class AppViewModel: ObservableObject {
         // finish or clear the pending UI for the user's newer command.
         if snapshot.intentRevision == connectionIntent.intentRevision {
             isOperationPending = !snapshot.isSettled || isUninstallingHelper
-            isWaitingForNetwork = snapshot.activity == .waitingForNetwork
+            switch snapshot.activity {
+            case .waitingForNetwork, .checkingWiFi, .waitingForWiFiLogin: networkWait = snapshot.activity
+            default: networkWait = nil
+            }
             if case let .connecting(request) = snapshot.activity {
                 connectingSelection = request.defaultConnection.id
             } else if snapshot.isSettled {
@@ -1807,7 +1822,7 @@ final class AppViewModel: ObservableObject {
         let request = makeConnectionRequest(configuration: configuration)
         connectingSelection = request.defaultConnection.id
         isOperationPending = true
-        isWaitingForNetwork = false
+        networkWait = nil
         dismissConnectionError()
         setStoredError(nil)
         connectionIntent.request(.connected(request))

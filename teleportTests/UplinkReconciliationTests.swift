@@ -7,6 +7,25 @@ import XCTest
 final class UplinkReconciliationTests: XCTestCase {
     private let wifi = SystemUplinkInventory.Uplink(interfaceName: "en0", routerAddress: "192.168.1.1")
 
+    func testCaptiveStateIsScopedToThePrimaryInterfaceWhenKnown() {
+        let wifiKey = "State:/Network/Interface/en0/CaptiveNetwork"
+        var records: [String: [String: Any]] = [wifiKey: ["Stage": "Evaluate"]]
+        XCTAssertEqual(SystemUplinkInventory.observation(from: records).portal, .checking)
+        records[wifiKey] = ["Stage": "Websheet"]
+        XCTAssertEqual(SystemUplinkInventory.observation(from: records).portal, .needsLogin)
+        records[SystemUplinkInventory.primaryKey] = ["PrimaryInterface": "en5"]
+        XCTAssertEqual(SystemUplinkInventory.observation(from: records).portal, .clear)
+        records[SystemUplinkInventory.primaryKey] = ["PrimaryInterface": "en0"]
+        records[wifiKey] = ["APIState": ["captive": true]]
+        XCTAssertEqual(SystemUplinkInventory.observation(from: records).portal, .needsLogin)
+        records[wifiKey] = ["WaitingOnUI": true]
+        XCTAssertEqual(SystemUplinkInventory.observation(from: records).portal, .needsLogin)
+        records[wifiKey] = ["Stage": "Online", "APIState": ["captive": false]]
+        XCTAssertEqual(SystemUplinkInventory.observation(from: records).portal, .clear)
+        records[wifiKey] = ["Stage": "Unknown"]
+        XCTAssertEqual(SystemUplinkInventory.observation(from: records).portal, .clear)
+    }
+
     func testUnchangedUplinkKeepsSessionRunning() throws {
         let decision = UplinkChangeDecision.decide(sessionUplink: wifi, currentUplink: wifi)
         XCTAssert(decision == .keepRunning, "an unchanged uplink must not disturb a running session")

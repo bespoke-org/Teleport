@@ -22,14 +22,59 @@ nonisolated enum SystemUplinkInventory {
         }
     }
 
-    static func current() -> Uplink? {
-        guard let store = SCDynamicStoreCreate(nil, "dev.x.teleport" as CFString, nil, nil),
-              let value = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
-              let interfaceName = value["PrimaryInterface"] as? String,
-              !interfaceName.isEmpty else {
-            return nil
+    static let primaryKey = "State:/Network/Global/IPv4"
+    static let captivePattern = "State:/Network/Interface/[^/]+/CaptiveNetwork"
+
+    enum Portal: Sendable, Equatable {
+        case clear, checking, needsLogin
+
+        // CaptiveNetwork is a best-effort system observation, not a reason
+        // to require every uplink to publish a successful Apple probe.
+        init(_ record: [String: Any]?) {
+            let api = record?["APIState"] as? [String: Any]
+            if api?["captive"] as? Bool == true || record?["WaitingOnUI"] as? Bool == true {
+                self = .needsLogin
+            } else {
+                switch record?["Stage"] as? String {
+                case "Evaluate": self = .checking
+                case "Websheet", "UIRequired", "ThirdPartyApp", "CredentialQuery": self = .needsLogin
+                default: self = .clear
+                }
+            }
         }
-        let routerAddress = (value["Router"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    struct Observation: Sendable, Equatable {
+        let uplink: Uplink?
+        let portal: Portal
+    }
+
+    static func observation() -> Observation {
+        guard let store = SCDynamicStoreCreate(nil, "dev.x.teleport" as CFString, nil, nil),
+              let records = SCDynamicStoreCopyMultiple(store, [primaryKey] as CFArray, [captivePattern] as CFArray)
+                as? [String: [String: Any]] else { return Observation(uplink: nil, portal: .clear) }
+        return observation(from: records)
+    }
+
+    static func observation(from records: [String: [String: Any]]) -> Observation {
+        if let uplink = uplink(from: records[primaryKey]) {
+            let record = records["State:/Network/Interface/\(uplink.interfaceName)/CaptiveNetwork"]
+            return Observation(uplink: uplink, portal: Portal(record))
+        }
+        // Wi-Fi may not have been promoted to primary yet during sign-in.
+        let portals = records.filter { $0.key.hasSuffix("/CaptiveNetwork") }.values.map { Portal($0) }
+        return Observation(uplink: nil, portal: portals.contains(.needsLogin) ? .needsLogin :
+            (portals.contains(.checking) ? .checking : .clear))
+    }
+
+    static func current() -> Uplink? {
+        guard let store = SCDynamicStoreCreate(nil, "dev.x.teleport" as CFString, nil, nil) else { return nil }
+        return uplink(from: SCDynamicStoreCopyValue(store, primaryKey as CFString) as? [String: Any])
+    }
+
+    private static func uplink(from value: [String: Any]?) -> Uplink? {
+        guard let interfaceName = value?["PrimaryInterface"] as? String, !interfaceName.isEmpty else { return nil }
+        let routerAddress = (value?["Router"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return Uplink(interfaceName: interfaceName, routerAddress: routerAddress)
     }
 

@@ -80,6 +80,7 @@ struct MenuBarView: View {
     private var headerStatusText: String {
         if viewModel.isDisconnecting { return "Disconnecting" }
         if viewModel.isInstallingHelper { return "Installing helper" }
+        if let description = viewModel.networkWaitDescription { return description }
         if viewModel.isConnecting { return "Connecting" }
         if viewModel.isConnected || viewModel.proxyPhase == .enabled {
             return "Connected"
@@ -101,7 +102,7 @@ struct MenuBarView: View {
     }
 
     private var headerStatusColor: Color {
-        if viewModel.isDisconnecting || viewModel.isConnecting { return .orange }
+        if viewModel.isDisconnecting || viewModel.isConnecting || viewModel.isWaitingForNetwork { return .orange }
         if viewModel.isConnected || viewModel.proxyPhase == .enabled {
             return .green
         }

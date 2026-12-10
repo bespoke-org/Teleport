@@ -194,7 +194,7 @@ private final class Fixture {
                              subscriptionClient: SubscriptionClient(), healthProbeService: ConnectionHealthProbeService(),
                              systemProxyService: SystemProxyService(fileManager: manager, log: log),
                              systemObserverFactory: InjectedObservers(wake: wake, path: path),
-                             currentUplink: { uplink.value }, log: log)
+                             currentNetwork: { .init(uplink: uplink.value, portal: .clear) }, log: log)
     }
 
     func cleanUp() {
