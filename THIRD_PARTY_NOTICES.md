@@ -7,19 +7,19 @@ dependencies; everything else it links is part of the macOS SDK.
 ## Xray-core
 
 - Files: `teleport/Resources/xray`
-- Version: 26.12.22 (`xray version` reports `Xray 26.12.22 ... cb0b20e (go1.27.5 darwin/arm64)` or `darwin/amd64`, depending on the slice that runs)
-- Source: https://github.com/XTLS/Xray-core, tag `v26.12.22`
+- Version: 26.12.31 (`xray version` reports `Xray 26.12.31 ... b1ed35b (go1.27.5 darwin/arm64)` or `darwin/amd64`, depending on the slice that runs)
+- Source: https://github.com/XTLS/Xray-core, tag `v26.12.31`
 - License: Mozilla Public License 2.0, https://github.com/XTLS/Xray-core/blob/main/LICENSE
 
 The bundled executable is a universal binary (SHA-256
-`efaff6f972db33d71ea8ff7202cc5cdacff2b16047b6d249d80771a779e3fc80`, the same
+`5c933aeb26ebe15cbe183c83dc37bf39200f70b190e95a72fba071e1b2e57ade`, the same
 value `BundledArtifactPolicy.swift` pins) made with `lipo -create` from the
 `xray` files of two official release assets of that tag:
 
 - `Xray-macos-arm64-v8a.zip`, arm64 slice, SHA-256
-  `382a6da7ba6f36ae88bc2e44bc72d2cf2d22c5f8d18e5f7473bc8121b214afad`
+  `6637be75bad1a35e17b2c389e04d18044861545edc9b45c6118f329b8f8b3643`
 - `Xray-macos-64.zip`, x86_64 slice, SHA-256
-  `139ea095c50636b6a6e15a06d0370adf1840a30be0dfc0d9962e248ad095e2c3`
+  `7de14feb0675e20e43f4179b923ea935e43f127b7115e18d49fed54ec7a79fb4`
 
 `lipo -thin <arch>` recovers each upstream file byte for byte.
 `scripts/fetch-xray.sh` downloads both assets again, checks each against the

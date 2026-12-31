@@ -2,7 +2,7 @@ import Foundation
 
 nonisolated struct BundledArtifactPolicy: Sendable {
     static let current = BundledArtifactPolicy(
-        xraySHA256: "efaff6f972db33d71ea8ff7202cc5cdacff2b16047b6d249d80771a779e3fc80"
+        xraySHA256: "5c933aeb26ebe15cbe183c83dc37bf39200f70b190e95a72fba071e1b2e57ade"
     )
 
     let xraySHA256: String
